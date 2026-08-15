@@ -1,1560 +1,387 @@
-# UCAN Invocation Specification v0.1.1
+# UCAN Receipt Specification
+## Version 1.0.0-rc.1
 
 ## Editors
+[Editors]: #editors
 
-- [Brooklyn Zelenka](https://github.com/expede/), [Fission](https://fission.codes/)
-- [Irakli Gozalishvili](https://github.com/Gozala), [DAG House](https://dag.house/)
+- [Brooklyn Zelenka], [Witchcraft Software]
+- [Irakli Gozalishvili], [Protocol Labs]
+- [Alan Shaw], [Filecoin Foundation]
 
 ## Authors
+[Authors]: #authors
 
-- [Brooklyn Zelenka](https://github.com/expede/), [Fission](https://fission.codes/)
-- [Irakli Gozalishvili](https://github.com/Gozala), [DAG House](https://dag.house/)
+- [Brooklyn Zelenka], [Witchcraft Software]
+- [Irakli Gozalishvili], [Protocol Labs]
 
-## Depends On
+# Dependencies
+[Dependencies]: #dependencies
 
-- [DAG-CBOR]
 - [UCAN]
-- [UCAN-IPLD]
-- [Varsig]
-
-# 0 Abstract
-
-UCAN Invocation defines a format for expressing the intention to execute delegated UCAN capabilities, the attested receipts from an execution, and how to extend computation via promise pipelining.
+- [UCAN Delegation]
+- [UCAN Invocation]
 
 ## Language
+[Language]: #language
 
-The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "SHOULD NOT", "RECOMMENDED", "MAY", and "OPTIONAL" in this document are to be interpreted as described in [RFC 2119](https://datatracker.ietf.org/doc/html/rfc2119).
+The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "SHOULD NOT", "RECOMMENDED", "NOT RECOMMENDED", "MAY", and "OPTIONAL" in this document are to be interpreted as described in [BCP 14] when, and only when, they appear in all capitals, as shown here.
 
-# 1 Introduction
+# Abstract
+[Abstract]: #abstract
 
-> Just because you can doesn't mean that you should
->
-> — Anonymous
+A UCAN Receipt is a signed assertion by an [Executor] describing the [Result] of an executed [Task]. A Receipt is itself a [UCAN Invocation] of the `/ucan/assert/receipt` [Command], and thus inherits the envelope, signing, and proof machinery defined by the UCAN Invocation specification.
 
-UCAN is a chained-capability format. A UCAN contains all of the information that one would need to perform some task, and the provable authority to do so. This begs the question: can UCAN be used directly as an RPC language?
+# Introduction
+[Introduction]: #introduction
 
-Some teams have had success with UCAN directly for RPC when the intention is clear from context. This can be successful when there is more information on the channel than the UCAN itself (such as an HTTP path that a UCAN is sent to). However, capability invocation contains strictly more information than delegation: all of the authority of UCAN, plus the command to perform the task.
+[UCAN Invocation] defines how to request that a [Task] be run. It deliberately says nothing about how the party that ran the Task reports what happened. That is the role of a Receipt: a signed commitment by the [Executor] to the [Result] of a Task, addressable and verifiable by anyone that holds it.
 
-## 1.1 Intuition
+Rather than defining a new token type, a Receipt is expressed as an Invocation of a well-known Command. This has several benefits:
 
-## 1.1.1 Car Keys
+- Receipts reuse the [UCAN Envelope], signature, and validation rules of Invocations with no new machinery
+- Receipts are content addressed, and can be stored, indexed, and gossiped like any other UCAN token
+- The authority model is uniform: a Receipt is "the Executor exercising its own authority to state a fact"
 
-Consider the following fictitious scenario:
+## Assertions
+[Assertions]: #assertions
 
-Akiko is going away for the weekend. Her good friend Boris is going to borrow her car while she's away. They meet at a nearby cafe, and Akiko hands Boris her car keys. Boris now has the capability to drive Akiko's car whenever he wants to. Depending on their plans for the rest of the day, Akiko may find Boris quite rude if he immediately leaves the cafe to go for a drive. On the other hand, if Akiko asks Boris to run some last minute pre-vacation errands for that require a car, she may expect Boris to immediately drive off.
+The `/ucan/assert` Command namespace is reserved for assertions: statements of fact signed by the [Subject] they are about. An assertion is not a request to perform work; executing an assertion Invocation is a no-op. Anything MAY be asserted — content claims, location commitments, facts about the world — and each well-known assertion type is distinguished nominally by a Command under the `/ucan/assert/` namespace.
 
-## 1.1.2 Lazy vs Eager Evaluation
+A Receipt is the assertion that a particular [Task] ran and produced a particular [Result]. It is identified by the Command `/ucan/assert/receipt`.
 
-In a referentially transparent setting, the description of a task is equivalent to having done so: a function and its results are interchangeable. [Programming languages with call-by-need semantics](https://en.wikipedia.org/wiki/Haskell) have shown that this can be an elegant programming model, especially for pure functions. However, _when_ something will run can sometimes be unclear.
+# Concepts
+[Concepts]: #concepts
 
-Most languages use eager evaluation. Eager languages must contend directly with the distinction between a reference to a function and a command to run it. For instance, in JavaScript, adding parentheses to a function will run it. Omitting them lets the program pass around a reference to the function without immediately invoking it.
+## Roles
+[Roles]: #roles
 
-```js
-const message = () => alert("hello world")
-message // Nothing happens
-message() // A message interrupts the user
+A Receipt reuses the Invocation payload, but the roles the fields play differ:
+
+| UCAN Field | Invocation                                           | Receipt                                                  |
+|------------|------------------------------------------------------|----------------------------------------------------------|
+| `iss`      | Invoker: request task (active)                       | [Executor] (or its delegate): assert the [Result]        |
+| `sub`      | Executor: perform task (default)                     | [Executor]: the authority the assertion is rooted in     |
+| `aud`      | Executor: perform task (if different from [Subject]) | Omitted: implicitly the [Executor]                       |
+
+### Executor
+[Executor]: #executor
+
+The Executor is the agent that performed the [Task] that the Receipt describes. The Executor is the [Subject] of the Receipt, and — directly or via delegation — its Issuer. A Receipt is thus rooted in the Executor's own authority: anyone holding the Receipt can verify that the Executor (and no one else) asserted the described state.
+
+## Components
+[Components]: #components
+
+### Task
+[Task]: #task
+
+A [Task][Invocation Task] is the subset of Invocation fields that uniquely determine the work to be performed: the [Subject], [Command], [Arguments][Invocation Arguments], and nonce, per the [UCAN Invocation] specification. A Receipt references the Task it describes by the Task's CID.
+
+### Result
+[Result]: #result
+
+A [Result] is the output of a [Task]: either success (`ok`) or failure (`error`).
+
+## Life Cycle
+[Life Cycle]: #life-cycle
+
+``` mermaid
+erDiagram
+    Delegation }o--|{ Invocation: proves
+    Invocation }|--|| Task: requests
+    Task ||--o{ Receipt: "asserted by"
+    Receipt ||--|| Result: contains
+    Receipt |o--o{ Invocation: "enqueues (cause)"
 ```
 
-Delegating a capability is like the statement `message`. Task is akin to `message()`. It's true that sometimes we know to run things from their surrounding context without the parentheses:
+``` mermaid
+sequenceDiagram
+    actor Invoker
+    actor Executor
 
-```js
-[1, 2, 3].map(message) // Message runs 3 times
+    autonumber
+
+    Invoker ->> Executor: Invoke!(Task)
+    Note over Executor: Executor runs the Task
+    Executor -->> Invoker: Receipt(Task ID, Result)
 ```
 
-However, there is clearly a distinction between passing a function and invoking it. The same is true for capabilities: delegating the authority to do something is not the same as asking for it to be done immediately, even if sometimes it's clear from context.
+# Format
+[Format]: #format
 
-## 1.2 Delegation Gossip
+## Envelope
+[Envelope]: #envelope
 
-UCAN delegation can be gossiped freely between services. This is not true for invocation.
+A Receipt is an Invocation, and MUST use the [UCAN Envelope] with the [UCAN Invocation] payload tag `ucan/inv@1.0.0-rc.1`. There is no Receipt-specific envelope tag. A Receipt MUST be a valid Invocation per the [UCAN Invocation] specification; the sections below only add constraints.
 
-For example, if `alice@example.com` delegates her `web3.storage` storage quota to `bob@example.com`, it may be beneficial for all of the related `web3.storage` services to cache this information. If this were to be understood as an invocation, then gossiping this information would lead to validation failures due to principal misalignment in the certificate chain.
+## Receipt Payload
+[Receipt Payload]: #receipt-payload
 
-By distinguishing invocation from delegation, agents are able to understand the user intention, and handle such messages accordingly. Receipt of an invocation with misaligned principles will fail, but a delegation may be held in e.g. Bob's proxy inbox to be acted on when he comes online or widely distributed across the `web3.storage` infrastructure.
+| Field   | Type                       | Required | Receipt Constraint                                                            |
+|---------|----------------------------|----------|-------------------------------------------------------------------------------|
+| `iss`   | `DID`                      | Yes      | MUST be the [Executor], or a delegate authorized by the Executor (see [Proofs]) |
+| `sub`   | `DID`                      | Yes      | MUST be the [Executor]                                                        |
+| `aud`   | `DID`                      | No       | MUST be omitted                                                               |
+| `cmd`   | `String`                   | Yes      | MUST be `/ucan/assert/receipt`                                                |
+| `args`  | `{String : Any}`           | Yes      | MUST conform to the [Arguments] schema below                                  |
+| `prf`   | `[&Delegation]`            | Yes      | See [Proofs]                                                                  |
+| `meta`  | `{String : Any}`           | No       | Arbitrary [Metadata]                                                          |
+| `nonce` | `Bytes`                    | Yes      | A unique, random nonce                                                        |
+| `exp`   | `Integer \| null`[^js-num] | Yes      | See [Expiration]                                                              |
+| `iat`   | `Integer`[^js-num]         | No       | The timestamp at which the Receipt was issued                                 |
+| `cause` | `&Receipt`                 | No       | MAY be set, per [UCAN Invocation]                                             |
 
-## 1.3 Separation of Concerns
+[^js-num]: JavaScript has a single numeric type ([`Number`][JS Number]) for both integers and floats. This representation is defined as a [IEEE-754] double-precision floating point number, which has a 53-bit significand.
 
-Information about the scheduling, order, and pipelining of tasks is orthogonal to the flow of authority. An agent collaborating with the original executor does not need to know that their call is 3 invocations deep; they only need to know that they been asked to perform some task by the latest invoker.
+### Issuer
+[Issuer]: #issuer
 
-As we shall see in the [discussion of promise pipelining][pipelines], asking an agent to perform a sequence of tasks before you know the exact parameters requires delegating capabilities for all possible steps in the pipeline. Pulling pipelining detail out of the core UCAN spec serves two functions: it keeps the UCAN spec focused on the flow of authority, and makes salient the level of de facto authority that the executor has (since they can claim any value as having returned for any step).
+The `iss` field MUST be the DID of the [Executor] of the Task, or of a delegate authorized by the Executor to issue Receipts on its behalf. This DID MUST prove the signature over the payload included in the envelope.
 
-```txt
-  ────────────────────────────────────────────Time──────────────────────────────────────────────────────►
+### Subject
+[Subject]: #subject
 
-┌──────────────────────────────────────────Delegation─────────────────────────────────────────────────────┐
-│                                                                                                         │
-│  ┌─────────┐   ┌─────────┐   ┌─────────┐         ┌─────────┐                ┌─────────┐                 │
-│  │         │   │         │   │         │         │         │                │         │                 │
-│  │  Alice  ├──►│   Bob   ├──►│  Carol  ├────────►│   Dan   ├───────────────►│  Erin   │                 │
-│  │         │   │         │   │         │         │         │                │         │                 │
-│  └─────────┘   └─────────┘   └─────────┘         └─────────┘                └─────────┘                 │
-│                                                                                                         │
-└─────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+The `sub` field MUST be the DID of the [Executor]. As with any assertion, the Subject is the authority the statement is rooted in: a Receipt is the Executor speaking about its own execution of the Task.
 
-┌──────────────────────────────────────────Invocation─────────────────────────────────────────────────────┐
-│                                                                                                         │
-│                              ┌─────────┐         ┌─────────┐                                            │
-│                              │         │         │         │                                            │
-│                              │  Carol  ╞═══All══►│   Dan   │                                            │
-│                              │         │         │         │                                            │
-│                              └─────────┘         └─────────┘                                            │
-│                                                                                                         │
-│                                                  ┌─────────┐                              ┌─────────┐   │
-│                                                  │         │                              │         │   │
-│                                                  │   Dan   ╞═══════════Update DB═════════►│  Erin   │   │
-│                                                  │         │                              │         │   │
-│                                                  └─────────┘                              └─────────┘   │
-│                                                                                                         │
-│                                                           ┌─────────┐                ┌─────────┐        │
-│                                                           │         │                │         │        │
-│                                                           │   Dan   ╞═══Read Email══►│  Erin   │        │
-│                                                           │         │           ▲    │         │        │
-│                                                           └─────────┘           ┆    └─────────┘        │
-│                                                                               With                      │
-│                                                                               Result                    │
-│                                                                  ┌─────────┐   Of         ┌─────────┐   │
-│                                                                  │         │    ┆         │         │   │
-│                                                                  │   Dan   ╞════Set DNS══►│  Erin   │   │
-│                                                                  │         │              │         │   │
-│                                                                  └─────────┘              └─────────┘   │
-│                                                                                                         │
-└─────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+### Audience
+[Audience]: #audience
+
+The `aud` field MUST be omitted. Per [UCAN Invocation], an omitted `aud` is implicitly equal to `sub` — the Receipt is self-addressed to the [Executor]. A Receipt is not directed at any particular recipient: it is a portable fact that anyone MAY hold and verify.
+
+### Proofs
+[Proofs]: #proofs
+
+When the `iss` and `sub` fields are equal (the Executor issues its own Receipt), the `prf` field MUST be an empty array.
+
+When the `iss` field differs from `sub`, the `prf` field MUST contain a valid [UCAN Delegation] chain — per the [UCAN Invocation] proof rules — from the [Executor] (`sub`) to the Issuer, authorizing the Issuer to issue this Receipt (i.e. covering the `/ucan/assert/receipt` Command, or a parent namespace of it).
+
+### Expiration
+[Expiration]: #expiration
+
+The REQUIRED nullable `exp` field denotes the time until which the [Executor] commits to uphold the issued assertion.
+
+Receipts for permanent facts — such as the result of a pure computation — SHOULD set `exp` to `null`, meaning the assertion never expires. When the asserted [Result] is impermanent (for example, referencing state that may be garbage collected), the `exp` field MUST be set to a timestamp reflecting the time-to-live of the assertion.
+
+Note that this differs from the intent of `exp` on an ordinary Invocation (a request timeout): on a Receipt it is the validity window of the assertion itself.
+
+### Metadata
+[Metadata]: #metadata
+
+The OPTIONAL `meta` field MAY be used to include additional data about the Receipt, such as tags, commentary, or trace information. Metadata is signed but carries no authority, and MUST NOT affect the interpretation of the [Result].
+
+## Arguments
+[Arguments]: #arguments
+
+The `args` field of a Receipt MUST conform to the following schema:
+
+| Field | Type     | Required | Description                                     |
+|-------|----------|----------|--------------------------------------------------|
+| `ran` | `&Task`  | Yes      | The CID of the executed [Task]                   |
+| `out` | `Result` | Yes      | The attested [Result] of executing the Task      |
+
+### Ran
+[Ran]: #ran
+
+The `ran` field MUST be set to the CID of the executed [Task][Invocation Task] that this Receipt is about. Note that this is the Task CID — derived from the [Subject], [Command], [Arguments][Invocation Arguments], and nonce as defined in [UCAN Invocation] — not the CID of the Invocation envelope. Referencing the Task allows a single Receipt to memoize every Invocation of the same work.
+
+### Out
+[Out]: #out
+
+The `out` field MUST be set to the [Result] of the Task, and MUST conform to the following [IPLD] union, keyed by exactly one of `ok` or `error`:
+
+``` ipldsch
+type Result union {
+  | any "ok"    # Success
+  | any "error" # Failure
+} representation keyed
 ```
 
-## 1.3 A Note On Serialization
+#### Success
+[Success]: #success
 
-The JSON examples below are given in [DAG-JSON], but UCAN Task is actually defined as IPLD. This makes UCAN Task agnostic to encoding. DAG-JSON follows particular conventions around wrapping CIDs and binary data in tags like so:
+The `ok` branch MUST contain the value returned from a successful [Task]. The exact shape of the returned data is defined by the Task's [Command], and is left undefined by this specification to allow for flexibility in various Task types.
 
-### CID
-
-```json
-{"/": "Qmf412jQZiuVUtdgnB36FXFX7xg5V6KEbSJ4dpQuhkLyfD"}
+``` json
+{ "ok": { "messageId": "3sELuXpO6uQnMv8x" } }
 ```
 
-### Bytes
+Note that the `ok` value MAY contain one or more [UCAN Promise]s. This allows a Task to spawn sub-tasks: the [Executor] issues a Receipt immediately, with the promised portions of the value awaiting the sub-tasks' own Receipts. The sub-tasks then complete asynchronously, without blocking the parent Task or its dependents.
 
-```json
-{"/": {"bytes": "s0m3Byte5"}}
+#### Failure
+[Failure]: #failure
+
+The `error` branch MAY contain detail about why execution failed. It is left undefined by this specification to allow Task types to standardize the error data that makes sense in their contexts.
+
+``` json
+{ "error": { "message": "service temporarily unavailable" } }
 ```
 
-This format help disambiguate type information in generic [DAG-JSON] tooling. However, your presentation need not be in this specific format, as long as it can be converted to and from this cleanly. As it is used for the signature format, [DAG-CBOR] is RECOMMENDED.
+## IPLD Schema
+[IPLD Schema]: #ipld-schema
 
-## 1.4 Signatures
-
-All payloads described in this spec MUST be signed with a [Varsig].
-
-# 2 High-Level Concepts
-
-## 2.1 Roles
-
-Task adds two new roles to UCAN: invoker and executor. The existing UCAN delegator and delegate principals MUST persist to the invocation.
-
-| UCAN Field | Delegation                             | Task                            |
-| ---------- | -------------------------------------- | ------------------------------- |
-| `iss`      | Delegator: transfer authority (active) | Invoker: request task (active)  |
-| `aud`      | Delegate: gain authority (passive)     | Executor: perform task (active) |
-
-### 2.1.1 Invoker
-
-The invoker signals to the executor that a task associated with a UCAN SHOULD be performed.
-
-The invoker MUST be the UCAN delegator. Their DID MUST be authenticated in the `iss` field of the contained UCAN.
-
-### 2.1.2 Executor
-
-The executor is directed to perform some task described in the UCAN by the invoker.
-
-The executor MUST be the UCAN delegate. Their DID MUST be set the in `aud` field of the contained UCAN.
-
-## 2.2 Components
-
-### 2.2.1 Task
-
-A [Task] is like a deferred function application: a request to perform some action on a resource with specific input.
-
-### 2.2.2 Authorization
-
-An [Authorization] is a cryptographically signed proof permitting execution of referenced [Task]s. It allows the [Invoker] to authorize a group of tasks using one cryptographic signature.
-
-### 2.2.3 Invocation
-
-An [Invocation] is a command to the [Executor] to run the [Task], authorized by the [Invoker].
-
-### 2.2.4 Result
-
-A [Result] is the output of a [Task].
-
-### 2.2.5 Receipt
-
-A [Receipt] is a cryptographically signed description of the [Invocation] output and requested [Effect]s.
-
-### 2.2.6 Effect
-
-An [Effect] are the instruction to the [Executor] to run set of [Task]s concurrently.
-
-## 2.3 IPLD Schema
-
-```ipldsch
-type Task struct {
-  on      URI
-  call    Ability
-  input   {String : Any}
-
-  nnc     string
-}
-
-type URI string
-type Ability string
-
-type Authorization struct {
-  # Authorization is denoted by the set of links been authorized
-  scope   [&Any]
-  # Scope signed by the invoker
-  s       VarSig
-}
-
-type Invocation struct {
-  v       SemVer
-
-  run     &Task
-
-  # Receipt of the invocation that caused this invocation
-  cause   optional &Invocation
-
-  # Task authorization.
-  auth    &Authorization
-
-  meta    {String : Any}
-
-  prf     [&UCAN]
-}
-
-type SemVer string
-
+``` ipldsch
+# A Receipt is a UCAN Invocation of /ucan/assert/receipt
 type Receipt struct {
-  # Invocation this is a receipt for
-  ran     &Invocation
+  s Signature
+  p SigPayload
+} representation tuple
 
-  # Output of the invocation
-  out     Result
+type SigPayload struct {
+  h VarsigHeader
+  payload ReceiptPayload (rename "ucan/inv@1.0.0-rc.1")
+}
 
-  # Effects to be performed
-  fx      Effects
- 
-  # All the other metadata
-  meta    {String : Any}
+type ReceiptPayload struct {
+  iss   DID
+  sub   DID                       # MUST be the Executor
+  cmd   String                    # MUST be "/ucan/assert/receipt"
+  args  ReceiptArguments
+  prf   [&Delegation]
+  meta  optional {String : Any}
+  nonce Bytes
+  exp   nullable Int
+  iat   optional Int
+}
 
-  # Principal that issued this receipt. If omitted issuer is
-  # inferred from the invocation task audience.
-  iss     optional Principal
-
-  # When issuer is different from executor this MUST hold a UCAN
-  # delegation chain from executor to the issuer. This should be 
-  # omitted when the executor is the issuer.
-  prf     [&UCAN]
-
-  # Signature from the "iss".
-  s       Varsig
+type ReceiptArguments struct {
+  ran &Task
+  out Result
 }
 
 type Result union {
-  | any    "ok"    # Success
-  | any    "error" # Error
-} representation kinded
-
-# Represents a request to invoke enclosed set of tasks concurrently
-type Effects struct {
-  # Primary set of tasks to be invoked
-  fork      [&Task]
-  
-  # Continuation for straight-line programs
-  join       optional &Task
-}
-
-# Way to reference result of the Task
-type Await union {
-  | &Task    "await/*"
-  | &Task    "await/ok"
-  | &Task    "await/error"
+  | any "ok"    # Success
+  | any "error" # Failure
 } representation keyed
+
+type DID String
 ```
 
-# 3 Task
+# Receipts and Promises
+[Receipts and Promises]: #receipts-and-promises
 
-A Task is the smallest unit of work that can be requested from a UCAN. It describes one `(resource, ability, input)` triple. The `input` field is free form, and depend on the specific resource and ability being interacted with, and is not described in this specification.
+Receipts are the resolution mechanism for [UCAN Promise]: a promise embedded in an Invocation's arguments selects a branch (`ok` or `error`) of the [Result] that a Receipt attests for an awaited [Task]. An Invocation that was enqueued as a consequence of a Receipt SHOULD reference that Receipt in its `cause` field.
 
-Using the JavaScript analogy from the introduction, a Task is similar to wrapping a call in an anonymous function:
+Note that issuing a Receipt cedes control to the runtime, which decides when and whether any awaiting Invocations are run.
 
-```json
-{
-  "on": "mailto:alice@example.com",
-  "call": "msg/send",
-  "input": {
-    "to": [
-      "bob@example.com",
-      "carol@example.com"
-    ],
-    "subject": "hello",
-    "body": "world"
-  }
-}
-```
+# Validation
+[Validation]: #validation
 
-```js
-// Pseudocode
-() =>
-  msg.send("mailto:alice@example.com", {
-    to: ["bob@example.com", "carol@example.com"],
-    subject: "hello",
-    body: "world"
-  })
-```
+In addition to validating the token as an Invocation per the [UCAN Invocation] specification, a validator MUST check that:
 
-Later, when we explore promise [pipelines], this also includes capturing the promise:
+- The `cmd` field is `/ucan/assert/receipt`
+- The `iss` field is equal to `sub`, or `prf` contains a valid Delegation chain from `sub` to `iss` per [Proofs]
+- The `aud` field is absent
+- The `args` field conforms to the [Arguments] schema
+- The current time is earlier than `exp` (unless `exp` is `null`)
 
-```json
-{
-  "bafy...getMailingList": {
-    "on": "https://exmaple.com/mailinglist",
-    "call": "crud/read"
-  },
-  "bafy...sendEmail": {
-    "on": "mailto://alice@example.com",
-    "call": "msg/send",
-    "input": {
-      "to": {
-        "await/ok": {
-          "/": "bafy...getMailingList"
-        }
+# Examples
+[Examples]: #examples
+
+## Task Invocation
+
+The Invocation below requests that the Executor (`did:key:z6Mktg...bzNA`) send a message. Its [Task][Invocation Task] — the CID over the `sub`, `cmd`, `args`, and `nonce` fields — is `bafyreihtpantulajob2gh2qtszkvnlkvvmfn2whxgxaepews6h2pzdmv4y`.
+
+``` js
+// DAG-JSON
+[
+  {"/": {"bytes": "BQet142JnGz+Q+Kd/9jRk4rFz1/PaQKJwbP+SkffB9Wk1Oi+vhhrW4aM6gl2nVWLJe4Fo9mkZ5qdLIgVEw3nBQ"}},
+  {
+    "h": {"/": {"bytes": "NAHtAe0BE3E"}},
+    "ucan/inv@1.0.0-rc.1": {
+      "args": {
+        "body": "world",
+        "from": "mailto:alice@example.com",
+        "subject": "hello",
+        "to": "bob@example.com"
       },
-      "subject": "hello",
-      "body": "world"
+      "cmd": "/msg/send",
+      "exp": 1786800300,
+      "iat": 1786800000,
+      "iss": "did:key:z6MkosY1vGEadY6H6Ccq4MRLmbt9Dp4n3oiMEBaGWpZecQV6",
+      "nonce": {"/": {"bytes": "jD+iGVTgdxsC3UaabiGzXw"}},
+      "prf": [],
+      "sub": "did:key:z6MktguZhdZ4EVjaUyB4gdSwj3tMWxhjoZbsHx4gCzHkbzNA"
     }
   }
-}
+]
 ```
 
-```js
-// Pseudocode
-const mailingList = crud.read("https://exmaple.com/mailinglist");
-const sendEmail = msg.send("mailto://alice@example.com", {
-  to: mailingList.await().ok,
-  subject: "hello",
-  body: "world"
-});
-```
-
-## 3.1 Schema
-
-```ipldsch
-type Task struct {
-  on    URI
-  call  Ability
-  input {String : Any}
-  nnc   string
-}
-```
-
-## 3.2 Fields
-
-### 3.2.1 Resource
-
-The `on` field MUST contain the [URI](https://en.wikipedia.org/wiki/Uniform_Resource_Identifier) of the resource being accessed. If the resource being accessed is some static data, it is RECOMMENDED to reference it by the [`data`](https://en.wikipedia.org/wiki/Data_URI_scheme), [`ipfs`](https://docs.ipfs.tech/how-to/address-ipfs-on-web/#native-urls), or [`magnet`](https://en.wikipedia.org/wiki/Magnet_URI_scheme) URI schemes.
-
-### 3.2.3 Ability
-
-The `call` field MUST contain a [UCAN Ability](https://github.com/ucan-wg/spec/#23-ability). This field can be thought of as the message or trait being sent to the resource.
-
-### 3.2.4 Input
-
-The OPTIONAL `input` field, MAY contain any parameters expected by the URI/Ability pair, which MAY be different between different URIs and Abilities, and is thus left to the executor to define the shape of this data.
-
-If present, `input` field MUST have an IPLD [map representation][ipld representation], and thus MAY be a:
-
-1. [struct](https://ipld.io/docs/schemas/features/representation-strategies/#struct-map-representation) in map representation.
-2. [keyed](https://ipld.io/docs/schemas/features/representation-strategies/#union-keyed-representation), [enveloped](https://ipld.io/docs/schemas/features/representation-strategies/#union-envelope-representation) or [inline](https://ipld.io/docs/schemas/features/representation-strategies/#union-inline-representation) union.
-3. [unit](https://github.com/ipld/ipld/blob/353baf885adebb93191cbe1f7be34f0517e20bbd/specs/schemas/schema-schema.ipldsch#L753-L789) in empty map representation.
-4. [map](https://ipld.io/docs/schemas/features/representation-strategies/#map-map-representation) in map representation.
-
-UCAN capabilities provided in [Proofs] MAY impose certain constraint on the type of `input` allowed.
-
-If `input` field is not present, it is implicitly a `unit` represented as empty map.
-
-### 3.2.6 Nonce
-
-If present, the OPTIONAL `nnc` field MUST include a random nonce expressed in ASCII. This field ensures that multiple invocations are unique.
-
-## 3.3 DAG-JSON Examples
-
-### 3.3.1 Interacting with an HTTP API
-
-```json
-{
-  "on": "https://example.com/blog/posts",
-  "call": "crud/create",
-  "input": {
-    "headers": {
-      "content-type": "application/json"
-    },
-    "payload": {
-      "title": "How UCAN Tasks Changed My Life",
-      "body": "This is the story of how one spec changed everything...",
-      "topics": [
-        "authz",
-        "journal"
-      ],
-      "draft": true
-    }
-  }
-}
-```
-
-### 3.3.2 Sending Email
-
-```json
-{
-  "on": "mailto:akiko@example.com",
-  "call": "msg/send",
-  "input": {
-    "to": [
-      "boris@example.com",
-      "carol@example.com"
-    ],
-    "subject": "Coffee",
-    "body": "Hey you two, I'd love to get coffee sometime and talk about UCAN Tasks!"
-  }
-}
-```
-
-### 3.3.3 Running WebAssembly
-
-```json
-{
-  "on": "data:application/wasm;base64,AHdhc21lci11bml2ZXJzYWwAAAAAAOAEAAAAAAAAAAD9e7+p/QMAkSAEABH9e8GowANf1uz///8UAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP////8AAAAACAAAACoAAAAIAAAABAAAACsAAAAMAAAACAAAANz///8AAAAA1P///wMAAAAlAAAALAAAAAAAAAAUAAAA/Xu/qf0DAJHzDx/44wMBqvMDAqphAkC5YAA/1mACALnzB0H4/XvBqMADX9bU////LAAAAAAAAAAAAAAAAAAAAAAAAAAvVXNlcnMvZXhwZWRlL0Rlc2t0b3AvdGVzdC53YXQAAGFkZF9vbmUHAAAAAAAAAAAAAAAAYWRkX29uZV9mAAAADAAAAAAAAAABAAAAAAAAAAkAAADk////AAAAAPz///8BAAAA9f///wEAAAAAAAAAAQAAAB4AAACM////pP///wAAAACc////AQAAAAAAAAAAAAAAnP///wAAAAAAAAAAlP7//wAAAACM/v//iP///wAAAAABAAAAiP///6D///8BAAAAqP///wEAAACk////AAAAAJz///8AAAAAlP///wAAAACM////AAAAAIT///8AAAAAAAAAAAAAAAAAAAAAAAAAAET+//8BAAAAWP7//wEAAABY/v//AQAAAID+//8BAAAAxP7//wEAAADU/v//AAAAAMz+//8AAAAAxP7//wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAU////pP///wAAAAAAAQEBAQAAAAAAAACQ////AAAAAIj///8AAAAAAAAAAAAAAADQAQAAAAAAAA==",
-  "call": "wasm/run",
-  "input": {
-    "func": "add_one",
-    "args": [
-      42
-    ]
-  }
-}
-```
-
-# 4 Authorization
-
-An [Authorization] is cryptographically signed data set. It represents an authorization to run [Task]s that are included in `scope` data set.
-
-## 4.1 Schema
-
-```ipldsch
-type Authorization struct {
-  # Authorization is denoted by the set of links been authorized
-  scope   [&Any] (implicit [])
-
-  # Scope signed by the invoker
-  s       VarSig
-}
-```
-
-### 4.2 Fields
-
-#### 4.2.1 Authorization Scope
-
-The `scope` field MUST be a set of links been authorized. It SHOULD be encoded as an alphabetically ordered list without duplicates.
-
-If the `scope` field is omitted, it is implicitly treated as an empty list (authorizing nothing).
-
-### 4.2.2 Signature
-
-The `s` field MUST contain a [Varsig] of the [CBOR] encoded `scope` field.
-
-## 4.3 DAG-JSON Example
-
-```json
-{
-  "scope": [
-    {
-      "/": "bafyreihtmwju3okftpeuqe3x3ux5e7c2jescakwnoiyv45vnicke4kdxy4"
-    },
-    {
-      "/": "bafyreieuo63r3y2nuycaq4b3q2xvco3nprlxiwzcfp4cuupgaywat3z6mq"
-    }
-  ],
-  "s": {
-    "/": {
-      "bytes": "7aEDQIJB8XXJ6hWbwu40fN4bq8+Zq8BxyybSWXatMVU3VsL+yzVYpeJqsEBQE5rNtUJefR5rRCNimKNZMJjA9/udZQQ"
-    }
-  }
-}
-```
-
-# 5 Invocation
-
-As [noted in the introduction][lazy-vs-eager], there is a difference between a reference to a function and calling that function. The [Invocation] is an instruction to the [Executor] to perform enclosed [Task]. [Invocation]s are not executable until they have been provided provable authority (in form of UCANs in the `prf` field) and an [Authorization] (in the `auth` field) from the [Invoker].
-
-The `auth` field MUST be contain an [Authorization] which signs over the `&Task` in `run`.
-
-Concretely, this means that the `&Task` MUST be present in the associated `auth`'s `scope` field. An `Invocation` where the associated [Authorization] does not include the [Task] in the `scope` MUST be considered invalid.
-
-## 5.1 Schema
-
-```ipldsch
-type Invocation struct {
-  v       SemVer
-
-  run     &Task
-  # Receipt of the invocation that caused this invocation
-  cause   optional &Invocation
-
-  # Task authorization.
-  auth    &Authorization
-
-  meta    {String : any}
-
-  prf     [&UCAN]
-}
-
-type SemVer string
-```
-
-## 5.2 Fields
-
-### 5.2.1 UCAN Task Version
-
-The `v` field MUST contain the SemVer-formatted version of the UCAN Invocation Specification that this struct conforms to.
-
-### 5.2.2 Task
-
-The `run` field MUST contain a link to the [Task] to be run.
-
-### 5.2.3 Cause
-
-[Task]s MAY be invoked as an effect caused by a prior [Invocation]. Such [Invocation]s SHOULD have a `cause` field set to the [Receipt] link of the [Invocation] that caused it. The linked [Receipt] MUST have an `Effect` (the `fx` field) containing invoked [Task] in the `run` field.
-
-### 5.2.4 Authorization
-
-The `auth` field MUST contain a link to the [Authorization] that authorizes invoked [Task] in the `run` field. The linked [Authorization] MUST contain `run` in its `scope`.
-
-### 5.2.4 Proofs
-
-The `prf` field MUST contain links to any UCANs that provide the authority to perform this task. All of the outermost proofs MUST have `aud` field set to the [Executor]'s DID. All of the outmost proofs MUST have `iss` field set to the [Invoker]'s DID.
-
-### 5.2.6 Metadata
-
-The OPTIONAL `meta` field MAY be used to include human-readable descriptions, tags, execution hints, resource limits, and so on. If present, the `meta` field MUST contain a map with string keys. The contents of the map are left undefined to encourage extensible use.
-
-If `meta` field is not present, it is implicitly a `unit` represented as an empty map.
-
-## 5.3 DAG-JSON Example
-
-### 5.3.1 Single Invocation
-
-```json
-{
-  "bafy...createBlogPost": {
-    "on": "https://example.com/blog/posts",
-    "call": "crud/create",
-    "input": {
-      "headers": {
-        "content-type": "application/json"
-      },
-      "payload": {
-        "title": "How UCAN Tasks Changed My Life",
-        "body": "This is the story of how one spec changed everything...",
-        "topics": [
-          "authz",
-          "journal"
-        ],
-        "draft": true
-      }
-    }
-  },
-  "bafy...auth": {
-    "scope": [
-      {
-        "/": "bafy...createBlogPost"
-      }
-    ],
-    "s": {
-      "/": {
-        "bytes": "7aEDQPPhXNvtVb5/T+O40xXU6TSgJZDFnlVaV3GMlaEo/dvxtyaCLm8uUsFK4xzQsQd82QQUYA6fK506XqjghRlucAQ"
-      }
-    }
-  },
-  "bafy...invocation": {
-    "v": "0.1.0",
-    "run": {
-      "/": "bafy...createBlogPost"
-    },
-    "auth": {
-      "/": "bafy...auth"
-    },
-    "prf": [
-      {
-        "/": "bafy...ucanProof"
-      }
-    ]
-  }
-}
-```
-
-### 5.3.1 Multiple Invocations
-
-```json
-{
-  "bafy...createBlogPostTask": {
-    "on": "https://example.com/blog/posts",
-    "call": "crud/create",
-    "input": {
-      "headers": {
-        "content-type": "application/json"
-      },
-      "payload": {
-        "title": "How UCAN Tasks Changed My Life",
-        "body": "This is the story of how one spec changed everything...",
-        "topics": [
-          "authz",
-          "journal"
-        ],
-        "draft": true
-      }
-    }
-  },
-  "bafy...sendEmailTask": {
-    "on": "mailto:akiko@example.com",
-    "call": "msg/send",
-    "input": {
-      "to": [
-        "boris@example.com",
-        "carol@example.com"
-      ],
-      "body": "Hey you two, I'd love to get coffee sometime and talk about UCAN Tasks!",
-      "subject": "Coffee"
-    }
-  },
-  "bafy...multipleAuth": {
-    "scope": [
-      {
-        "/": "bafy...sendEmailTask"
-      },
-      {
-        "/": "bafy...createBlogPostTask"
-      }
-    ],
-    "s": {
-      "/": {
-        "bytes": "7aEDQMyGqYw2iwP7uIn+Kav5AWe9l5VnL72Gpkzs1Azp+zs6vnixQPa1aCSrok4XwKkhSlFRmRN8YbyohB6iDFl4CQ8"
-      }
-    }
-  },
-  "bafy...createBlogPostInvocation": {
-    "v": "0.1.0",
-    "run": {
-      "/": "bafy...createBlogPostTask"
-    },
-    "auth": {
-      "/": "bafy...multipleAuth"
-    },
-    "prf": [
-      {
-        "/": "bafyreid6q7uslc33xqvodeysekliwzs26u5wglas3u4ndlzkelolbt5z3a"
-      }
-    ]
-  },
-  "bafy...sendEmailInvocation": {
-    "v": "0.1.0",
-    "run": {
-      "/": "bafy...sendEmailTask"
-    },
-    "auth": {
-      "/": "bafy...multipleAuth"
-    },
-    "prf": [
-      {
-        "/": "bafyreihvee5irbkfxspsim5s2zk2onb7hictmpbf5lne2nvq6xanmbm6e4"
-      }
-    ]
-  }
-}
-```
-
-### 5.3.3 Causal Invocations
-
-```json
-{
-  "bafy...updateDnsTask": {
-    "on": "dns:example.com?TYPE=TXT",
-    "call": "crud/update",
-    "input": {
-      "value": "hello world"
-    }
-  },
-  "bafy...auth": {
-    "scope": [
-      {
-        "/": "bafyreievhy7rnzot7mnzbnqtiajhxx7fyn7y2wkjtuzwtmnflty3767dny"
-      }
-    ],
-    "s": {
-      "/": {
-        "bytes": "7aEDQIscUKVuAIB2Yj6jdX5ru9OcnQLxLutvHPjeMD3pbtHIoErFpo7OoC79Oe2ShgQMLbo2e6dvHh9scqHKEOmieA0"
-      }
-    }
-  },
-  "bafy...updateDnsInvocation": {
-    "v": "0.1.0",
-    "run": {
-      "/": "bafy...updateDnsTask"
-    },
-    "auth": {
-      "/": "bafy...auth"
-    },
-    "cause": {
-      "/": "bafy...somePriorInvocation"
-    },
-    "prf": [
-      {
-        "/": "bafyreieynwqrabzdhgl652ftsk4mlphcj3bxchkj2aw5eb6dc2wxieilau"
-      }
-    ]
-  }
-}
-```
-
-# 6 Result
-
-A `Result` records the output of the [Task], as well as its success or failure state.
-
-## 6.1 Schema
-
-```ipldsch
-type Result union {
-  | any "ok"
-  | any "error"
-} representation keyed
-```
-
-## 6.2 Variants
-
-## 6.2.1 Success
-
-The success branch MUST contain the value returned from a successful [Task] wrapped in the `"ok"` tag. The exact shape of the returned data is left undefined to allow for flexibility in various Task types.
-
-```json
-{ "ok": 42 }
-```
-
-## 6.2.2 Failure
-
-The failure branch MAY contain detail about why execution failed wrapped in the "error" tag. It is left undefined in this specification to allow for [Task] types to standardize the data that makes sense in their contexts.
-
-If no information is available, this field SHOULD be set to `{}`.
-
-```json
-{
-  "error": {
-    "dev/reason": "unauthorized",
-    "http/status": 401
-  }
-}
-```
-
-## 7 Effect
-
-The result of an [Invocation] MAY include a request for further actions to be performed via "effects". This enables several things: a clean separation of pure return values from requesting impure tasks to be performed by the runtime, and gives the runtime the control to decide how (or if!) more work should be performed.
-
-Effects describe requests for future work to be performed. All [Invocation]s in an [Effect] block MUST be treated as concurrent, unless explicit data dependencies between them exist via promise [Pipelines]. The `fx` block contains two fields: `fork` and `join`.
-
-[Task]s listed in the `fork` field are first-class and only ordered by promises; they otherwise SHOULD be considered independent and equal. As such, atomic guarantees such as failure of one effect implying failure of other effects if left undefined.
-
-The `join` field describes an OPTIONAL "special" [Invocation] which instruct the [Executor] that the [Task] [Invocation] is a continuation of the previous Invocation. This roughly emulates a virtual thread which terminates in an Invocation that produces Effect without a `join` field.
-
-Tasks in the `fork` field MAY be related to the Task in the `join` field if there exists a Promise referencing either Task. If such a promise does not exist, then they SHOULD be treated as entirely separate and MAY be scheduled, deferred, fail, retry, and so on entirely separately.
-
-## 7.1 Schema
-
-```ipldsch
-# Represents a request to invoke enclosed set of tasks concurrently
-type Effects {
-  # Primary set of tasks to be invoked
-  fork      [&Invocation]
-  
-  # Additional task to be invoked with added semantics
-  # of representing a workflow execution continuation.
-  join      optional &Invocation
-}
-```
-
-## 7.2 Fields
-
-### 7.2.1 Forked Task Invocations
-
-The OPTIONAL `fork` field, if present MUST be a list of an alphabetically ordered [Task] links. List MUST NOT not contain duplicate entries.
-
-### 7.2.2 Joined Task Invocation
-
-The OPTIONAL `join` field, if present MUST be set to a [Task] link.
-
-## 7.3 DAG-JSON Examples
-
-### 7.3.1 Effect spawning concurrent threads
-
-```json
-{
-  "fork": [
-    {
-      "/": "bafyreigmmdzix2vxboojvv6j6h7sgvxnrecdxtglwtqpxw7hybebzlsax4"
-    },
-    {
-      "/": "bafyreif6gfpzgxnii4ys6a4bjenefg737fb5bgam3onrbmhnoa4llk244q"
-    }
-  ]
-}
-```
-
-### 7.3.2 Effect continuing thread execution
-
-```json
-{
-  "join": {
-    "/": "bafyreievhy7rnzot7mnzbnqtiajhxx7fyn7y2wkjtuzwtmnflty3767dny"
-  }
-}
-```
-
-### 7.3.1 Effect with fork & join
-
-```json
-{
-  "join": {
-    "/": "bafyreievhy7rnzot7mnzbnqtiajhxx7fyn7y2wkjtuzwtmnflty3767dny"
-  },
-  "fork": [
-    {
-      "/": "bafyreigmmdzix2vxboojvv6j6h7sgvxnrecdxtglwtqpxw7hybebzlsax4"
-    },
-    {
-      "/": "bafyreif6gfpzgxnii4ys6a4bjenefg737fb5bgam3onrbmhnoa4llk244q"
-    }
-  ]
-}
-```
-
-# 8 Receipt
-
-A `Receipt` is an attestation of the [Result] and requested [Effect]s by a [Task] [Invocation]. A Receipt MUST be signed by the [Executor] or it's delegate. If signed by the delegate, the proof of delegation from the [Executor] to the delegate (the `iss` of the receipt) MUST be provided in `prf`.
-
-**NB: a Receipt does not guarantee correctness of the result!** The statement's veracity MUST be only understood as an attestation from the executor.
-
-Receipts MUST use the same version as the invocation that they contain.
-
-## 8.1 Schema
-
-```ipldsch
-type Receipt struct {
-  ran     &Invocation
-
-  # output of the invocation
-  out     Result
-
-  # Effects to be performed
-  fx      Effects
-
-  # All the other metadata
-  meta    {String: any}
-
-  # Principal that issued this receipt.
-  # If omitted issuer is inferred from 
-  # the invocation task audience.
-  iss     optional Principal
-
-  # When issuer is different from executor
-  # this MUST hold a UCAN delegation chain 
-  # from executor to the issuer.
-  # This field SHOULD be omitted executor is an issuer.
-  prf     [&UCAN]
-
-  # Signature from the `iss`.
-  s       Varsig
-}
-```
-
-## 8.2 Fields
-
-### 8.2.1 Ran Invocation
-
-The `ran` field MUST include a link to the [Invocation] that the Receipt is for.
-
-### 8.2.2 Output
-
-The `out` field MUST contain the value output of the invocation in [Result] format.
-
-### 8.2.3 Effect
-
-The OPTIONAL `fx` field, if present MUST be set to the caused [Effect]. The [Executor] SHOULD invoke contained [Task] to progress a workflow execution.
-
-If `fx` does not contain OPTIONAL `join` field, it denotes completion of the current execution thread.
-
-### 8.2.4 Metadata Fields
-
-The OPTIONAL metadata field MAY be omitted or used to contain additional data about the receipt. This field MAY be used for tags, commentary, trace information, and so on.
-
-### 8.2.5 Receipt Issuer
-
-The OPTIONAL `iss` field, if present MUST contain the DID of the [Executor] delegate that signed it. If field is present, delegation from [Executor] MUST be included in the `prf` field.
-
-If `iss` field is omitted, Receipt MUST be signed by the [Executor].
-
-### 8.2.6 Proofs
-
-If OPTIONAL `prf` field is present, MUST contain link to UCAN delegation authorizing Receipt Issuer (`iss`) to carry [Task] execution.
-
-### 8.2.7 Signature
-
-The `s` field MUST contain a [Varsig] of the [DAG-CBOR] encoded Receipt without `s` field. The signature MUST be generated by the [Executor] or a delegate if OPTIONAL `iss` field is set.
-
-## 8.3 DAG-JSON Examples
-
-### 8.3.1 Issued by Executor
-
-```json
-{
-  "ran": {
-    "/": "bafyreia5tctxekbm5bmuf6tsvragyvjdiiceg5q6wghfjiqczcuevmdqcu"
-  },
-  "out": {
-    "ok": {
-      "members": [
-        "bob@example.com",
-        "alice@web.mail"
-      ]
-    }
-  },
-  "meta": {
-    "retries": 2,
-    "time": [
-      400,
-      "hours"
-    ]
-  },
-  "s": {
-    "/": {
-      "bytes": "7aEDQLYvb3lygk9yvAbk0OZD0q+iF9c3+wpZC4YlFThkiNShcVriobPFr/wl3akjM18VvIv/Zw2LtA4uUmB5m8PWEAU"
-    }
-  }
-}
-```
-
-### 8.3.2 Issued by Delegate
-
-```json
-{
-  "ran": {
-    "/": "bafyreia5tctxekbm5bmuf6tsvragyvjdiiceg5q6wghfjiqczcuevmdqcu"
-  },
-  "out": {
-    "ok": {
-      "members": [
-        "bob@example.com",
-        "alice@web.mail"
-      ]
-    }
-  },
-  "meta": {
-    "retries": 2,
-    "time": [
-      400,
-      "hours"
-    ]
-  },
-  "iss": "did:key:z6MkrZ1r5XBFZjBU34qyD8fueMbMRkKw17BZaq2ivKFjnz2z",
-  "prf": [
-    {
-      "/": "bafyreihfgvlol74ugosa5gkzvbsghmq7wiqn4xvgack4uwn4qagrml6p74"
-    }
-  ],
-  "s": {
-    "/": {
-      "bytes": "7aEDQKxIrga+88HNDd69Ho4Ggz8zkf+GxWC6dAGYua6l85YgiL3NqGxyGAygiSZtWrWUo6SokgOys2wYE7N+novtcwo"
-    }
-  }
-}
-```
-
-### 7.3.3 Receipt with effects
-
-```json
-{
-  "ran": {
-    "/": "bafyreig3qnao4suz3lchh4joof7fhlobmgxhaal3vw4vtcghtlgtp7u4xy"
-  },
-  "out": {
-    "ok": {
-      "status": 200
-    }
-  },
-  "fx": {
-    "join": {
-      "/": "bafyreievhy7rnzot7mnzbnqtiajhxx7fyn7y2wkjtuzwtmnflty3767dny"
-    },
-    "fork": [
-      {
-        "/": "bafyreigmmdzix2vxboojvv6j6h7sgvxnrecdxtglwtqpxw7hybebzlsax4"
-      },
-      {
-        "/": "bafyreif6gfpzgxnii4ys6a4bjenefg737fb5bgam3onrbmhnoa4llk244q"
-      }
-    ]
-  },
-  "s": {
-    "/": {
-      "bytes": "7aEDQAHWabtCE+QikM3Np94TrA5T8n2yXqy8Uf35hgw0fe5c2Xi1O0h/JgrFmGl2Gsbhfm05zpdQmwfK2f/Sbe00YQE"
-    }
-  }
-}
-```
-
-# 9 Pipelines
-
-> Machines grow faster and memories grow larger. But the speed of light is constant and New York is not getting any closer to Tokyo. As hardware continues to improve, the latency barrier between distant machines will increasingly dominate the performance of distributed computation. When distributed computational steps require unnecessary round trips, compositions of these steps can cause unnecessary cascading sequences of round trips
->
-> — [Mark Miller](https://github.com/erights), [Robust Composition](http://www.erights.org/talks/thesis/markm-thesis.pdf)
-
-There MAY not be enough information to described an Invocation at creation time. However, all of the information required to construct the next request in a sequence MAY be available in the same Batch, or in a previous (but not yet complete) Invocation.
-
-Some invocations MAY require input from set of other invocations. Waiting for each request to complete before proceeding to the next task has a performance impact due to the amount of latency. [Promise pipelining](http://erights.org/elib/distrib/pipeline.html) is a solution to this problem: by referencing a prior invocation, a pipelined invocation can direct the executor to use the output of one invocations into the input of the other. This liberates the invoker from waiting for each step.
-
-An `Await` MAY be used as a variable placeholder for a concrete value in a [Task] [Invocation] output, waiting on a previous step to complete.
-
-For example, consider the following invocation batch:
-
-```json
-{
-  "bafy...createBlogPostTask": {
-    "on": "https://example.com/blog/posts",
-    "call": "crud/create",
-    "input": {
-      "payload": {
-        "title": "How UCAN Tasks Changed My Life",
-        "body": "This is the story of how one spec changed everything..."
-      }
-    }
-  },
-  "bafy...getBlogEditorsTask": {
-    "on": "https://example.com/users/editors",
-    "call": "crud/read"
-  },
-  "bafy...sendEmailTask": {
-    "on": "mailto:akiko@example.com",
-    "call": "msg/send",
-    "input": {
-      "to": {
-        "await/ok": {
-          "/": "bafy...getBlogPostEditorsTask"
-        }
-      },
-      "subject": "Coffee",
-      "body": {
-        "await/ok": {
-          "/": "bafy...createBlogPostTask"
-        }
-      }
-    }
-  },
-  "bafy...sendEmailInvoctaion": {
-    "v": "0.1.0",
-    "run": {
-      "/": "bafy...sendEmailTask"
-    },
-    "auth": {
-      "/": "bafy...auth"
-    },
-    "prf": [
-      {
-        "/": "bafy...proofUcanOutsideExample"
-      }
-    ]
-  },
-  "bafy...auth": {
-    "scope": [
-      {
-        "/": "bafy...sendEmailTask"
-      },
-      {
-        "/": "bafy...getBlogPostEditorsTask"
-      },
-      {
-        "/": "bafy...createBlogPostTask"
-      }
-    ],
-    "s": {
-      "/": {
-        "bytes": "7aEDQDEGkezG7Bcpeknf2UJ7hpqeL1PZodrYYTSwRjqZPf67P4r1lRZvX+6+9gV+wDZUX0DZLMv64n2fPKnjvxrEugE"
-      }
-    }
-  }
-}
-```
-
-By analogy, above examples can be interpreted roughly as follows:
-
-```js
-const createDraft = crud.create("https://example.com/blog/posts", {
-  payload: {
-    title: "How UCAN Tasks Changed My Life",
-    body: "This is the story of how one spec changed everything...",
-  },
-})
-
-const getEditors = crud.read("https://example.com/users/editors")
-
-const notify = msg.send("mailto:akiko@example.com", {
-  to: (await createDraft).ok,
-  subject: "Coffee",
-  body: (await getEditors).ok,
-})
-```
-
-Any [Task] field other besides `do` MAY be substituted with `Await`. The `do` field is critical in understanding what kind of action will be performed and CAN NOT be substituted with `Await`.
-
-An [Await] MAY be used across [Invocation]s with a same [Authorization], or across [Invocation]s with different [Authorization] and MAY even be across multiple Invokers and Executors. As long as the invocation can be resolved, it MAY be promised. This is sometimes referred to as ["promise pipelining"](http://erights.org/elib/distrib/pipeline.html).
-
-## Await
-
-An `Await` describes the eventual output of the referenced [Task] invocation. An `Await` MUST resolve to an output [Result] with `await/*` variant. If unwrapping success or failure case is desired, corresponding `await/ok` or `await/error` variants MUST be used.
-
-### 9.1 Schema
-
-```ipldsch
-type Await union {
-  | &Task "await/*"
-  | &Task "await/ok"
-  | &Task "await/error"
-} representation keyed
-```
-
-#### 9.2 Variants
-
-##### 9.2.1 Success
-
-The successful output of the [Task] MAY be referenced by wrapping the [Task] in the `"await/ok"` tag.
-
-[Executor] MUST fail [Task] that `Await`s successful output of the failed [Task].
-
-[Executor] MUST substitute [Task] field set to the [Await] of the successful [Task] with an (unwrapped) `ok` value of the output.
-
-##### 9.2.2 Failure
-
-The failed output of the [Task] MAY be referenced by wrapping the [Task] in the `"await/error"` tag.
-
-[Executor] MUST fail [Task] that `Await`s failed output of the successful [Task].
-
-[Executor] MUST substitute [Task] field set to the [Await] of the failed [Task] with an (unwrapped) `error` value of the output.
-
-##### 9.2.3 Result
-
-The [Result] output of the [Task] MAY be reference by wrapping the [Task] in the `"await/*"` tag.
-
-[Executor] MUST substitute [Task] field set to the [Await] of the [Task] with a `Result` value of the output.
-
-## 9.3 Dataflow
-
-Pipelining uses [Await] as inputs to determine the required dataflow graph. The following examples both express the following dataflow graph:
-
-### 9.3.1 Batched
-
-```mermaid
-flowchart BR
-    update-dns("with: dns:example.com?TYPE=TXT
-                do: crud/update")
-    notify-bob("with: mailto://alice@example.com
-                do: msg/send
-                to: bob@example.com")
-    notify-carol("with: mailto://alice@example.com
-                  do: msg/send
-                  to: carol@example.com")
-
-    log-as-done("with: https://example.com/report
-                do: crud/update")
-
-    update-dns --> notify-bob --> log-as-done
-    update-dns --> notify-carol --> log-as-done
-```
-
-```json
-{
-  "bafy...updateDnsTask": {
-    "on": "dns:example.com?TYPE=TXT",
-    "call": "crud/update",
-    "input": {
-      "value": "hello world"
-    }
-  },
-  "bafy...sendBobEmailTask": {
-    "on": "mailto://alice@example.com",
-    "call": "msg/send",
-    "input": {
-      "to": "bob@example.com",
-      "subject": "DNSLink for example.com",
-      "body": {
-        "await/ok": {
-          "/": "bafy...updateDnsTask"
-        }
-      }
-    }
-  },
-  "bafy...sendCarolEmailTask": {
-    "on": "mailto://alice@example.com",
-    "call": "msg/send",
-    "input": {
-      "to": "carol@example.com",
-      "subject": "Hey Carol, DNSLink was updated!",
-      "body": {
-        "await/ok": {
-          "/": "bafy...updateDnsTask"
-        }
-      }
-    }
-  },
-  "bafy...updateReportTask": {
-    "on": "https://example.com/report",
-    "call": "crud/update",
-    "input": {
-      "payload": {
-        "from": "mailto://alice@exmaple.com",
-        "to": [
-          "bob@exmaple.com",
-          "carol@example.com"
-        ],
-        "event": "email-notification"
-      },
-      "_": [
-        {
-          "await/ok": {
-            "/": "bafy...sendBobEmailTask"
-          }
+## Success Receipt
+
+The Executor asserts that the Task above succeeded. The message was sent, which cannot be undone, so the assertion is permanent (`exp: null`). Note that `iss` and `sub` are both the Executor, `aud` is absent, and `prf` is empty.
+
+``` js
+// DAG-JSON
+[
+  {"/": {"bytes": "x5hoHu8x+D+D3ksJ6DuJBvkKLNbmF6KHbEJ17jwYnGzuyFjPssrCjVaAMAas2eJn56Rc+J853z153cQZYtM9Bw"}},
+  {
+    "h": {"/": {"bytes": "NAHtAe0BE3E"}},
+    "ucan/inv@1.0.0-rc.1": {
+      "args": {
+        "out": {
+          "ok": {"messageId": "3sELuXpO6uQnMv8x"}
         },
-        {
-          "await/ok": {
-            "/": "bafy...sendCarolEmailTask"
-          }
-        }
-      ]
-    }
-  },
-  "bafy...auth": {
-    "scope": [
-      {
-        "/": "bafy...updateDnsTask"
+        "ran": {"/": "bafyreihtpantulajob2gh2qtszkvnlkvvmfn2whxgxaepews6h2pzdmv4y"}
       },
-      {
-        "/": "bafy...sendBobEmailTask"
-      },
-      {
-        "/": "bafy...sendCarolEmailTask"
-      },
-      {
-        "/": "bafy...updateReportTask"
-      }
-    ],
-    "s": {
-      "/": {
-        "bytes": "7aEDQLbVVvN/RU8juyz+r36xMgCP1Eh1OknVckuCPrkTmvGS+ULTtCcvjF3gCqpqf6As7VLewoqTvWX1sswRudmOvAY"
-      }
-    }
-  },
-  "bafy...updateDnsInvocation": {
-    "v": "0.1.0",
-    "run": {
-      "/": "bafy...updateDnsTask"
-    },
-    "auth": {
-      "/": "bafy...auth"
-    },
-    "prf": [
-      {
-        "/": "bafyreiflsrhtwctat4gulwg5g55evudlrnsqa2etnorzrn2tsl2kv2in5i"
-      }
-    ]
-  },
-  "bafy...sendBobEmailInvocation": {
-    "v": "0.1.0",
-    "run": {
-      "/": "bafy...sendBobEmailTask"
-    },
-    "auth": {
-      "/": "bafy...auth"
-    },
-    "prf": [
-      {
-        "/": "bafyreiflsrhtwctat4gulwg5g55evudlrnsqa2etnorzrn2tsl2kv2in5i"
-      }
-    ]
-  },
-  "bafy...sendCarolEmailInvocation": {
-    "v": "0.1.0",
-    "run": {
-      "/": "bafy...sendCarolEmailTask"
-    },
-    "auth": {
-      "/": "bafy...auth"
-    },
-    "prf": [
-      {
-        "/": "bafyreiflsrhtwctat4gulwg5g55evudlrnsqa2etnorzrn2tsl2kv2in5i"
-      }
-    ]
-  },
-  "bafy...updateReportInvocation": {
-    "v": "0.1.0",
-    "run": {
-      "/": "bafy...updateReportTask"
-    },
-    "auth": {
-      "/": "bafy...auth"
-    },
-    "prf": [
-      {
-        "/": "bafyreiflsrhtwctat4gulwg5g55evudlrnsqa2etnorzrn2tsl2kv2in5i"
-      }
-    ]
-  }
-}
-```
-
-### 9.4.2 Serial
-
-```mermaid
-flowchart TB
-    update-dns("with: dns:example.com?TYPE=TXT
-                do: crud/update")
-    notify-bob("with: mailto://alice@example.com
-                do: msg/send
-                to: bob@example.com")
-    notify-carol("with: mailto://alice@example.com
-                  do: msg/send
-                  to: carol@example.com")
-
-    log-as-done("with: https://example.com/report
-                do: crud/update")
-
-    subgraph start [ ]
-    update-dns
-    notify-bob
-    end
-
-    subgraph finish [ ]
-    notify-carol
-    log-as-done
-    end
-
-    update-dns -.-> notify-bob
-    update-dns --> notify-carol
-    notify-bob --> log-as-done
-    notify-carol -.-> log-as-done
-```
-
-```json
-{
-  "bafy...updateDnsTask": {
-    "on": "dns:example.com?TYPE=TXT",
-    "call": "crud/update",
-    "input": {
-      "value": "hello world"
-    }
-  },
-  "bafy...sendBobEmailTask": {
-    "on": "mailto://alice@example.com",
-    "call": "msg/send",
-    "input": {
-      "to": "bob@example.com",
-      "subject": "DNSLink for example.com",
-      "body": {
-        "await/ok": {
-          "/": "bafy...updateDnsTask"
-        }
-      }
-    }
-  },
-  "bafy...updateDnsInvocation": {
-    "v": "0.1.0",
-    "run": {
-      "/": "bafy...updateDnsInvocation"
-    },
-    "auth": {
-      "/": "bafy...authForBatchOne"
-    },
-    "prf": [
-      {
-        "/": "bafyreibblnq5bawcchzh73nxkdmkx47hu64uwistvg4kyvdgfd6igkcnha"
-      }
-    ]
-  },
-  "bafy...sendBobEmailInvocation": {
-    "v": "0.1.0",
-    "run": {
-      "/": "bafy...sendBobEmailTask"
-    },
-    "auth": {
-      "/": "bafy...authForBatchOne"
-    },
-    "prf": [
-      {
-        "/": "bafyreibblnq5bawcchzh73nxkdmkx47hu64uwistvg4kyvdgfd6igkcnha"
-      }
-    ]
-  },
-  "bafy...authForBatchOne": {
-    "scope": [
-      {
-        "/": "bafy...updateDnsTask"
-      },
-      {
-        "/": "bafy...sendBobEmailTask"
-      }
-    ],
-    "s": {
-      "/": {
-        "bytes": "7aEDQG2GvLnr2gVEfMDrEUV8S3fw8JuFGVKAGIhSZCqCmHGyQ8cdU2A/Vp97yAsZQ+tqBaMWN3Q6YJLfPpAdgaXf2gY"
-      }
+      "cmd": "/ucan/assert/receipt",
+      "exp": null,
+      "iat": 1786800001,
+      "iss": "did:key:z6MktguZhdZ4EVjaUyB4gdSwj3tMWxhjoZbsHx4gCzHkbzNA",
+      "nonce": {"/": {"bytes": "H5tO0jNgqAV87hJIkb0Dpw"}},
+      "prf": [],
+      "sub": "did:key:z6MktguZhdZ4EVjaUyB4gdSwj3tMWxhjoZbsHx4gCzHkbzNA"
     }
   }
-}
+]
 ```
 
-```json
-{
-  "bafy...emailCarolTask": {
-    "on": "mailto://alice@example.com",
-    "call": "msg/send",
-    "input": {
-      "to": "carol@example.com",
-      "subject": "Hey Carol, DNSLink was updated!",
-      "body": {
-        "await/ok": {
-          "/": "bafy...updateDnsTask"
-        }
-      }
-    }
-  },
-  "bafy...updateReportTask": {
-    "on": "https://example.com/report",
-    "call": "crud/update",
-    "input": {
-      "payload": {
-        "from": "mailto://alice@exmaple.com",
-        "to": [
-          "bob@exmaple.com",
-          "carol@example.com"
-        ],
-        "event": "email-notification"
-      },
-      "_": [
-        {
-          "await/ok": {
-            "/": "bafy...emailBobTask"
-          }
+## Failure Receipt
+
+The Executor asserts that the same Task failed. The failure is transient, so the Executor only commits to the assertion for an hour (`exp: 1786803600`).
+
+``` js
+// DAG-JSON
+[
+  {"/": {"bytes": "afDia9hDiFqMsdXZWufw0mHHNXa45hST/T8UDIYgxbLD3K76y7OTl4iGMlqS1MfIHPXLGy8dY09u778Quwa+CQ"}},
+  {
+    "h": {"/": {"bytes": "NAHtAe0BE3E"}},
+    "ucan/inv@1.0.0-rc.1": {
+      "args": {
+        "out": {
+          "error": {"message": "service temporarily unavailable"}
         },
-        {
-          "await/ok": {
-            "/": "bafy...emailCarolTask"
-          }
-        }
-      ]
-    }
-  },
-  "bafy...authForSecondBatch": {
-    "scope": [
-      {
-        "/": "bafy...emailCarolTask"
+        "ran": {"/": "bafyreihtpantulajob2gh2qtszkvnlkvvmfn2whxgxaepews6h2pzdmv4y"}
       },
-      {
-        "/": "bafy...updateReportInvocation"
-      }
-    ],
-    "s": {
-      "/": {
-        "bytes": "7aEDQM1yNTEO/+TF69wUwteH+ftAjD0ik5tXDa+sheAiuOZobSco/+vU882/Nf3LtMRF1EDoP/H38PX2bD5nJzkHAAU"
-      }
+      "cmd": "/ucan/assert/receipt",
+      "exp": 1786803600,
+      "iat": 1786800001,
+      "iss": "did:key:z6MktguZhdZ4EVjaUyB4gdSwj3tMWxhjoZbsHx4gCzHkbzNA",
+      "nonce": {"/": {"bytes": "H5tO0jNgqAV87hJIkb0Dpw"}},
+      "prf": [],
+      "sub": "did:key:z6MktguZhdZ4EVjaUyB4gdSwj3tMWxhjoZbsHx4gCzHkbzNA"
     }
-  },
-  "bafy...emailCarolInvocation": {
-    "v": "0.1.0",
-    "run": {
-      "/": "bafy...emailCarolTask"
-    },
-    "auth": {
-      "/": "bafy...authForSecondBatch"
-    },
-    "prf": [
-      {
-        "/": "bafyreiflsrhtwctat4gulwg5g55evudlrnsqa2etnorzrn2tsl2kv2in5i"
-      }
-    ]
-  },
-  "bafy...updateReportInvocation": {
-    "v": "0.1.0",
-    "run": {
-      "/": "bafy...updateReporttask"
-    },
-    "auth": {
-      "/": "bafy...authForSecondBatch"
-    },
-    "prf": [
-      {
-        "/": "bafyreiflsrhtwctat4gulwg5g55evudlrnsqa2etnorzrn2tsl2kv2in5i"
-      }
-    ]
   }
-}
+]
 ```
 
-# 10 Prior Art
+<!-- External Links -->
 
-[ucanto RPC](https://github.com/web3-storage/ucanto) from DAG House is a production system that uses UCAN as the basis for an RPC layer.
-
-The [Capability Transport Protocol (CapTP)](http://erights.org/elib/distrib/captp/index.html) is one of the most influential object-capability systems, and forms the basis for much of the rest of the items on this list.
-
-The [Object Capability Network (OCapN)](https://github.com/ocapn/ocapn) protocol extends CapTP with a generalized networking layer. It has implementations from the [Spritely Institute](https://www.spritely.institute/) and [Agoric](https://agoric.com/). At time of writing, it is in the process of being standardized.
-
-[Electronic Rights Transfer Protocol (ERTP)](https://docs.agoric.com/guides/ertp/) builds on top of CapTP for blockchain & digital asset use cases.
-
-[Cap 'n Proto RPC](https://capnproto.org/) is an influential RPC framework [based on concepts from CapTP](https://capnproto.org/rpc.html#specification).
-
-# 11 Acknowledgements
-
-Many thanks to [Mark Miller](https://github.com/erights) for his [pioneering work](http://erights.org/talks/thesis/markm-thesis.pdf) on [capability systems](http://erights.org/).
-
-Many thanks to [Luke Marsen](https://github.com/lukemarsden) and [Simon Worthington](https://github.com/simonwo) for their feedback on invocation model from their work on [Bacalhau](https://www.bacalhau.org/) and [IPVM](https://github.com/ipvm-wg).
-
-Many thanks to [Zeeshan Lakhani](https://github.com/zeeshanlakhani) for his many suggestions, references, clarifications, and suggestions on how to restructure sections for clarity.
-
-Thanks to [Marc-Antoine Parent](https://github.com/maparent) for his discussions of the distinction between declarations and directives both in and out of a UCAN context.
-
-Many thanks to [Quinn Wilton](https://github.com/QuinnWilton) for her discussion of speech acts, the dangers of signing canonicalized data, and ergonomics.
-
-Thanks to [Blaine Cook](https://github.com/blaine) for sharing their experiences with OAuth 1, irreversible design decisions, and advocating for keeping the spec simple-but-evolvable.
-
-Thanks to [Philipp Krüger](https://github.com/matheus23/) for the enthusiastic feedback on the overall design and encoding.
-
-Thanks to [Christine Lemmer-Webber](https://github.com/cwebber) for the many conversations about capability systems and the programming models that they enable.
-
-Thanks to [Rod Vagg](https://github.com/rvagg/) for the clarifications on IPLD Schema implicits and the general IPLD worldview.
-
-[dag-json]: https://ipld.io/docs/codecs/known/dag-json/
-[varsig]: https://github.com/ChainAgnostic/varsig/
-[ucan-ipld]: https://github.com/ucan-wg/ucan-ipld/
-[ucan]: https://github.com/ucan-wg/spec/
-[dag-cbor]: https://ipld.io/specs/codecs/dag-cbor/spec/
-[ipld representation]: https://ipld.io/docs/schemas/features/representation-strategies/
-[lazy-vs-eager]: #112-lazy-vs-eager-evaluation
-[invoker]: #211-invoker
-[executor]: #212-executor
-[task]: #3-task
-[authorization]: #4-authorization
-[invocation]: #5-invocation
-[result]: #6-result
-[effect]: #7-effect
-[receipt]: #8-receipt
-[pipelines]: #9-pipelines
-[await]: #await
+[Alan Shaw]: https://github.com/alanshaw
+[BCP 14]: https://www.rfc-editor.org/info/bcp14
+[Brooklyn Zelenka]: https://github.com/expede/
+[Command]: https://github.com/ucan-wg/spec#command
+[DAG-CBOR]: https://ipld.io/specs/codecs/dag-cbor/spec/
+[Filecoin Foundation]: https://fil.org/
+[IEEE-754]: https://ieeexplore.ieee.org/document/8766229
+[IPLD]: https://ipld.io/
+[Invocation Arguments]: https://github.com/ucan-wg/invocation#arguments
+[Invocation Task]: https://github.com/ucan-wg/invocation#task
+[Irakli Gozalishvili]: https://github.com/Gozala
+[JS Number]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Number
+[Protocol Labs]: https://protocol.ai/
+[UCAN]: https://github.com/ucan-wg/spec
+[UCAN Delegation]: https://github.com/ucan-wg/delegation
+[UCAN Envelope]: https://github.com/ucan-wg/spec#envelope
+[UCAN Invocation]: https://github.com/ucan-wg/invocation
+[UCAN Promise]: https://github.com/ucan-wg/promise
+[Varsig]: https://github.com/ChainAgnostic/varsig/
+[Witchcraft Software]: https://github.com/expede
